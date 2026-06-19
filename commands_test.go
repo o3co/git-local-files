@@ -169,3 +169,107 @@ func TestAddRequiresInit(t *testing.T) {
 		t.Errorf("expected exit 3 (no project), got %v (exit %d)", err, exitCode(err))
 	}
 }
+
+// #1 — a project identity containing traversal must be rejected before it is
+// used to build store paths.
+func TestInitRejectsUnsafeName(t *testing.T) {
+	setupRepo(t)
+	if err := cmdInit([]string{"--name", "../../victim"}); exitCode(err) != 2 {
+		t.Errorf("expected exit 2 for unsafe --name, got %v (exit %d)", err, exitCode(err))
+	}
+}
+
+// #2 — rm must reject unsafe paths before deleting.
+func TestRmRejectsUnsafePath(t *testing.T) {
+	setupRepo(t)
+	if err := cmdInit([]string{"--name", "proj"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdRm([]string{"../secret"}); exitCode(err) != 2 {
+		t.Errorf("expected exit 2 for unsafe rm path, got %v (exit %d)", err, exitCode(err))
+	}
+}
+
+// #3/#6 — adopt must preserve an explicit --store (and not silently drop it).
+func TestInitAdoptPreservesStore(t *testing.T) {
+	repo, _ := setupRepo(t)
+	storeURL := "file://" + t.TempDir()
+	if err := cmdInit([]string{"--name", "proj", "--store", storeURL}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(repo, ".env.local"), "S=1\n")
+	if err := cmdAdd([]string{".env.local"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(repo, ".glf")); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdInit([]string{"--name", "proj", "--store", storeURL}); err != nil {
+		t.Fatal(err)
+	}
+	glf, err := loadManifest(filepath.Join(repo, ".glf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if glf.Store != storeURL {
+		t.Errorf("adopt dropped --store: glf.Store = %q; want %q", glf.Store, storeURL)
+	}
+}
+
+// #4 — an explicit project that is missing must fail, not fall back to the cwd .glf.
+func TestExplicitMissingProjectFails(t *testing.T) {
+	setupRepo(t)
+	if err := cmdInit([]string{"--name", "proj"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdApply([]string{"other-project"}); exitCode(err) != 3 {
+		t.Errorf("expected exit 3 for missing explicit project, got %v (exit %d)", err, exitCode(err))
+	}
+}
+
+// #8 — clean with no project (all-projects wipe) must require --yes.
+func TestCleanAllRequiresYes(t *testing.T) {
+	setupRepo(t)
+	if err := cmdInit([]string{"--name", "proj"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdClean(nil); exitCode(err) != 2 {
+		t.Errorf("expected exit 2 for clean-all without --yes, got %v (exit %d)", err, exitCode(err))
+	}
+}
+
+// S3 — init must not clobber an existing manifest that fails to load (e.g. bad JSON).
+func TestInitDoesNotClobberCorruptManifest(t *testing.T) {
+	repo, home := setupRepo(t)
+	if err := cmdInit([]string{"--name", "proj"}); err != nil {
+		t.Fatal(err)
+	}
+	mp := manifestPath(home, "proj")
+	if err := os.WriteFile(mp, []byte("{bad json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(repo, ".glf")); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdInit([]string{"--name", "proj"}); err == nil {
+		t.Error("init silently proceeded over a corrupt manifest (expected abort)")
+	}
+	if b, _ := os.ReadFile(mp); string(b) != "{bad json" {
+		t.Errorf("init overwrote the existing (corrupt) manifest: %q", b)
+	}
+}
+
+// D — add must not write file1 to the store when a later arg is unsafe.
+func TestAddIsAtomicOnUnsafeArg(t *testing.T) {
+	repo, home := setupRepo(t)
+	if err := cmdInit([]string{"--name", "proj"}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(repo, ".env.local"), "S=1\n")
+	if err := cmdAdd([]string{".env.local", "../bad"}); exitCode(err) != 2 {
+		t.Fatalf("expected exit 2 for unsafe arg, got %v (exit %d)", err, exitCode(err))
+	}
+	if _, err := os.Stat(filepath.Join(home, "projects", "proj", "files", ".env.local")); err == nil {
+		t.Error("add wrote file1 to the store despite a later unsafe arg (not atomic)")
+	}
+}

@@ -50,14 +50,19 @@ func TestOpenWrongKeyFails(t *testing.T) {
 	}
 }
 
-func TestParseModeMasksSpecialBits(t *testing.T) {
-	if got := parseMode("4755"); got != 0o755 {
-		t.Errorf("parseMode(4755) = %o; want 0755 (setuid masked)", got)
+// AAD — encrypted content is bound to its file path, so a store cannot swap one
+// file's blob for another's.
+func TestEncryptBindsPath(t *testing.T) {
+	pass := []byte("k")
+	blob, err := sealContent([]byte("SECRET"), pass, true, "a/.env")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := parseMode("2770"); got != 0o770 {
-		t.Errorf("parseMode(2770) = %o; want 0770 (setgid masked)", got)
+	if _, err := openContent(blob, pass, "b/.env"); err == nil {
+		t.Error("openContent decrypted a blob under a different path (AAD not bound)")
 	}
-	if got := parseMode("0600"); got != 0o600 {
-		t.Errorf("parseMode(0600) = %o; want 0600", got)
+	got, err := openContent(blob, pass, "a/.env")
+	if err != nil || string(got) != "SECRET" {
+		t.Errorf("same-path open failed: err=%v got=%q", err, got)
 	}
 }

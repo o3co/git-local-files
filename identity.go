@@ -6,43 +6,8 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
 )
-
-// storeRoot returns the per-machine store base directory.
-func storeRoot() string {
-	if v := os.Getenv("GLF_HOME"); v != "" {
-		return v
-	}
-	if runtime.GOOS == "windows" {
-		if v := os.Getenv("LOCALAPPDATA"); v != "" {
-			return filepath.Join(v, "glf")
-		}
-	}
-	if v := os.Getenv("XDG_DATA_HOME"); v != "" {
-		return filepath.Join(v, "glf")
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "share", "glf")
-}
-
-// The store layout is rooted at an explicit root (the local default storeRoot()
-// or a --store-selected directory), threaded in rather than read from a global.
-func projectsDir(root string) string { return filepath.Join(root, "projects") }
-
-func projectStoreDir(root, project string) string {
-	return filepath.Join(projectsDir(root), project)
-}
-
-func projectFilesDir(root, project string) string {
-	return filepath.Join(projectStoreDir(root, project), "files")
-}
-
-func manifestPath(root, project string) string {
-	return filepath.Join(projectStoreDir(root, project), "manifest.json")
-}
 
 // repoRoot returns the git top-level dir, falling back to the cwd.
 func repoRoot() string {

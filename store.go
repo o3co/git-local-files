@@ -4,11 +4,82 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 )
+
+// storeRoot returns the per-machine store base directory.
+func storeRoot() string {
+	if v := os.Getenv("GLF_HOME"); v != "" {
+		return v
+	}
+	if runtime.GOOS == "windows" {
+		if v := os.Getenv("LOCALAPPDATA"); v != "" {
+			return filepath.Join(v, "glf")
+		}
+	}
+	if v := os.Getenv("XDG_DATA_HOME"); v != "" {
+		return filepath.Join(v, "glf")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local", "share", "glf")
+}
+
+// The store layout is rooted at an explicit root (the local default storeRoot()
+// or a --store-selected directory), threaded in rather than read from a global.
+func projectsDir(root string) string { return filepath.Join(root, "projects") }
+
+func projectStoreDir(root, project string) string {
+	return filepath.Join(projectsDir(root), project)
+}
+
+func projectFilesDir(root, project string) string {
+	return filepath.Join(projectStoreDir(root, project), "files")
+}
+
+func manifestPath(root, project string) string {
+	return filepath.Join(projectStoreDir(root, project), "manifest.json")
+}
+
+// parseStore resolves a --store value to a local store root.
+//
+//   - ""            → the local default (storeRoot()).
+//   - file:///abs   → that local directory.
+//   - a bare path   → used as-is.
+//   - ssh:// , s3:// → recognized but not implemented yet (object backends).
+//
+// Object backends will serialize a project store as a cleartext manifest beside
+// an encrypted content blob; until then they return a stub error so callers can
+// surface a clean "not implemented" rather than silently falling back.
+func parseStore(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return storeRoot(), nil
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return "", fmt.Errorf("bad --store URL: %w", err)
+	}
+	switch u.Scheme {
+	case "file":
+		if u.Path == "" {
+			return "", fmt.Errorf("file:// store needs an absolute path")
+		}
+		return u.Path, nil
+	case "":
+		return s, nil // bare local path
+	case "ssh":
+		return "", fmt.Errorf("ssh:// store backend not implemented yet (stub)")
+	case "s3":
+		return "", fmt.Errorf("s3:// store backend not implemented yet (stub)")
+	default:
+		return "", fmt.Errorf("unsupported store scheme %q", u.Scheme)
+	}
+}
 
 // safeJoin joins rel under root and rejects it if the deepest already-existing
 // in-root ancestor resolves (through symlinks) outside root — so a symlinked

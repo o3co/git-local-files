@@ -1,8 +1,6 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -53,18 +51,3 @@ func TestResolveIdentityNameWins(t *testing.T) {
 		t.Errorf("resolveIdentity with --name = %q; want explicit-name", got)
 	}
 }
-
-func TestStoreRootDefaultsToGlf(t *testing.T) {
-	t.Setenv("GLF_HOME", "")
-	t.Setenv("XDG_DATA_HOME", "/tmp/xdg")
-	if got := storeRoot(); got != filepath.Join("/tmp/xdg", "glf") {
-		t.Errorf("storeRoot with XDG = %q; want /tmp/xdg/glf", got)
-	}
-	t.Setenv("GLF_HOME", "/custom/store")
-	if got := storeRoot(); got != "/custom/store" {
-		t.Errorf("storeRoot with GLF_HOME = %q; want /custom/store", got)
-	}
-}
-
-// ensure os import is used even if other tests change
-var _ = os.Getenv
