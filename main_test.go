@@ -1,0 +1,171 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// setupRepo creates a temp git repo (as cwd) and a temp store, with GLF_KEY set
+// so encryption runs without a prompt. Returns the symlink-resolved repo path
+// and the store root.
+func setupRepo(t *testing.T) (repo, home string) {
+	t.Helper()
+	raw := t.TempDir()
+	resolved, err := filepath.EvalSymlinks(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo = resolved
+	home = t.TempDir()
+	t.Setenv("GLF_HOME", home)
+	t.Setenv("GLF_KEY", "testpw")
+	wd, _ := os.Getwd()
+	t.Cleanup(func() { _ = os.Chdir(wd) })
+	if err := os.Chdir(repo); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command("git", "init", "-q").Run(); err != nil {
+		t.Fatalf("git init: %v", err)
+	}
+	return repo, home
+}
+
+func write(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInitThenAddApplyRoundTrip(t *testing.T) {
+	repo, home := setupRepo(t)
+	if err := cmdInit([]string{"--name", "proj"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".glf")); err != nil {
+		t.Fatal(".glf not created by init")
+	}
+	gi, _ := os.ReadFile(filepath.Join(repo, ".gitignore"))
+	if !strings.Contains(string(gi), ".glf") {
+		t.Errorf(".glf not git-ignored:\n%s", gi)
+	}
+
+	write(t, filepath.Join(repo, ".env.local"), "S=1\n")
+	if err := cmdAdd([]string{".env.local"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(home, "projects", "proj", "files", ".env.local"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw[:4]) != magicEnc {
+		t.Errorf("stored content not encrypted: header %q", raw[:4])
+	}
+
+	if err := os.Remove(filepath.Join(repo, ".env.local")); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdApply(nil); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(filepath.Join(repo, ".env.local"))
+	if string(got) != "S=1\n" {
+		t.Errorf("apply restore mismatch: %q", got)
+	}
+}
+
+func TestInitAdoptDoesNotClobber(t *testing.T) {
+	repo, home := setupRepo(t)
+	if err := cmdInit([]string{"--name", "proj"}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(repo, ".env.local"), "S=1\n")
+	if err := cmdAdd([]string{".env.local"}); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a fresh clone: .glf is gone, but the store survives.
+	if err := os.Remove(filepath.Join(repo, ".glf")); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdInit([]string{"--name", "proj"}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := loadManifest(manifestPath(home, "proj"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Files) != 1 {
+		t.Errorf("adopt clobbered the store manifest: %d files", len(m.Files))
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".glf")); err != nil {
+		t.Error(".glf not regenerated on adopt")
+	}
+}
+
+func TestInitPlainConflictFails(t *testing.T) {
+	repo, _ := setupRepo(t)
+	if err := cmdInit([]string{"--name", "proj"}); err != nil { // encrypted
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(repo, ".glf")); err != nil {
+		t.Fatal(err)
+	}
+	err := cmdInit([]string{"--name", "proj", "--plain"})
+	if exitCode(err) != 2 {
+		t.Errorf("expected exit 2 on encrypt conflict, got %v (exit %d)", err, exitCode(err))
+	}
+}
+
+func TestRmKeepsWorkingFileUnlessPurge(t *testing.T) {
+	repo, home := setupRepo(t)
+	if err := cmdInit([]string{"--name", "proj"}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(repo, ".env.local"), "S=1\n")
+	if err := cmdAdd([]string{".env.local"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdRm([]string{".env.local"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".env.local")); err != nil {
+		t.Error("rm deleted the working-tree file (should keep it)")
+	}
+	if _, err := os.Stat(filepath.Join(home, "projects", "proj", "files", ".env.local")); err == nil {
+		t.Error("rm left the store copy")
+	}
+	if m, _ := loadManifest(manifestPath(home, "proj")); len(m.Files) != 0 {
+		t.Error("rm left the manifest entry")
+	}
+
+	write(t, filepath.Join(repo, ".env.local"), "S=2\n")
+	if err := cmdAdd([]string{".env.local"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdRm([]string{"--purge", ".env.local"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".env.local")); err == nil {
+		t.Error("rm --purge kept the working-tree file")
+	}
+}
+
+func TestAddRejectsUnsafePath(t *testing.T) {
+	setupRepo(t)
+	if err := cmdInit([]string{"--name", "proj"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdAdd([]string{"../escape"}); exitCode(err) != 2 {
+		t.Errorf("expected exit 2 for unsafe path, got %v (exit %d)", err, exitCode(err))
+	}
+}
+
+func TestAddRequiresInit(t *testing.T) {
+	setupRepo(t)
+	if err := cmdAdd([]string{".env.local"}); exitCode(err) != 3 {
+		t.Errorf("expected exit 3 (no project), got %v (exit %d)", err, exitCode(err))
+	}
+}
