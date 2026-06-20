@@ -75,7 +75,7 @@ It can also be run directly as `git-local-files <command>`.
 
 ```text
 init                                   set up project identity, git integration, and settings
-     [--name ID] [--store URL] [--profile P] [--plain]
+     [--name ID] [--store URL] [--plain]
 add  <file>...                         register files and copy them to the store
 rm   <file>... [--purge]               unregister files; --purge also deletes working-tree files
 save  [project]                        copy working-tree contents to the store
@@ -113,8 +113,9 @@ it contains only file names, modes, and settings; file contents are the encrypte
 | `ssh://user@host/path` | planned |
 | `s3://bucket/prefix` | planned |
 
-Backend credentials are referenced by name, such as `--profile` for AWS or an SSH config
-host. Secrets are not written to the manifest.
+Backend authentication is delegated to ambient credentials the backend already resolves
+(`AWS_PROFILE` / `~/.aws` for S3, `~/.ssh/config` for SSH). glf records nothing about
+credentials.
 
 ## More
 

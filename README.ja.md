@@ -73,7 +73,7 @@ git local-files <command>
 
 ```text
 init                                   project identity・git 連携・設定を用意
-     [--name ID] [--store URL] [--profile P] [--plain]
+     [--name ID] [--store URL] [--plain]
 add  <file>...                         ファイルを登録し、ストアへコピー
 rm   <file>... [--purge]               登録解除; --purge は作業ツリー上の実体も削除
 save  [project]                        作業ツリーの内容をストアへコピー
@@ -111,8 +111,7 @@ list  [--store URL]                    project・ファイル・状態を表示
 | `ssh://user@host/path` | 予定 |
 | `s3://bucket/prefix` | 予定 |
 
-バックエンドの認証情報は名前で参照します。AWS なら `--profile`、SSH なら ssh config のホスト名を
-使います。秘密情報そのものは manifest に書き込みません。
+バックエンド認証は、各バックエンドが解決する ambient な認証情報（S3 は `AWS_PROFILE` / `~/.aws`、SSH は `~/.ssh/config`）に委譲します。glf は認証情報を一切記録しません。
 
 ## 詳細
 
