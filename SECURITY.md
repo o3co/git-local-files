@@ -36,7 +36,8 @@ as:
 - Weaknesses in the at-rest encryption or key derivation.
 - The passphrase or derived key being written to disk, config, logs, or the store.
 - Plaintext file contents leaking outside the working tree.
-- Path handling that lets `apply` write outside the intended working tree.
+- Path handling that lets `apply` or `save` write outside the intended working
+  tree or store (for example, via a crafted manifest with absolute or `..` paths).
 
 ## Cryptography at rest
 
