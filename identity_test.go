@@ -39,10 +39,12 @@ func TestPathFallbackIDInjectiveAndStable(t *testing.T) {
 	if a != pathFallbackID("/a/b") {
 		t.Errorf("pathFallbackID not deterministic for /a/b")
 	}
-	// Readable prefix retained, with a hash suffix appended.
-	id := pathFallbackID("/Volumes/Workspace/agents/git-local-files")
-	if !strings.HasPrefix(id, "_Volumes_Workspace_agents_git-local-files-") {
-		t.Errorf("pathFallbackID(%q) = %q; missing readable prefix", "/Volumes/...", id)
+	// Readable prefix retained (slashes -> underscores, hyphens kept), with a
+	// hash suffix appended.
+	const sample = "/home/acme/my-project"
+	id := pathFallbackID(sample)
+	if !strings.HasPrefix(id, "_home_acme_my-project-") {
+		t.Errorf("pathFallbackID(%q) = %q; missing readable prefix", sample, id)
 	}
 }
 
