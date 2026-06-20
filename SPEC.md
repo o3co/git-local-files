@@ -207,7 +207,10 @@ Two **independent** concerns; do not conflate them:
 Content encryption (default; `init --plain` opts a project out):
 
 - KDF: PBKDF2-HMAC-SHA256, 600k iterations, random 16-byte salt
-- Cipher: AES-256-GCM, random nonce, magic+version as associated data
+- Cipher: AES-256-GCM, random nonce, with magic+version **and the managed path** bound
+  in as associated data. Binding the path means a stored blob cannot be silently swapped
+  to a different managed path: `apply` (`Open`) fails if the path it decrypts under does
+  not match the one sealed at `save` time.
 - Envelope: `"GLF1" | salt | nonce | ciphertext` (encrypted) or `"GLF0" | payload` (plain).
   The **envelope header is self-describing**, so `apply` detects encrypted-vs-plain from the
   data itself and never depends on config to read. `save` chooses the mode from the
