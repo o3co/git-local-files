@@ -1,7 +1,6 @@
 package main
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -21,6 +20,19 @@ func TestNormalizeRemote(t *testing.T) {
 		{"  https://github.com/Acme/api.git  ", "github.com/Acme/api", true}, // trimmed
 		{"", "", false},
 		{"not a url", "", false},
+		// A remote that exists but cannot yield a portable identity must be
+		// rejected, so the caller falls through to "pass --name" rather than
+		// minting a location-bound key from it.
+		{"file:///Users/acme/mirror.git", "", false},          // file scheme, empty host
+		{"file://localhost/Users/acme/mirror.git", "", false}, // file scheme, non-empty host
+		{"FILE://localhost/Users/acme/mirror.git", "", false}, // file scheme, upper-cased
+		{"/Users/acme/mirror.git", "", false},                 // local absolute path (no colon)
+		{"C:\\Users\\acme\\mirror", "", false},                // Windows drive path (backslash)
+		{"C:/Users/acme/mirror", "", false},                   // Windows drive path (forward slash)
+		{"C:repo", "", false},                                 // Windows drive-relative path (no separator)
+		{"x:repo", "", false},                                 // single-letter host is never a real remote
+		{"vendor/mirror:backup.git", "", false},               // '/' before ':' -> git local path, not scp
+		{"./mirror:backup.git", "", false},                    // leading './' local path with a colon
 	}
 	for _, c := range cases {
 		got, ok := normalizeRemote(c.in)
@@ -30,26 +42,19 @@ func TestNormalizeRemote(t *testing.T) {
 	}
 }
 
-func TestPathFallbackIDInjectiveAndStable(t *testing.T) {
-	a := pathFallbackID("/a/b")
-	b := pathFallbackID("/a_b")
-	if a == b {
-		t.Errorf("pathFallbackID collides for /a/b and /a_b: both %q", a)
-	}
-	if a != pathFallbackID("/a/b") {
-		t.Errorf("pathFallbackID not deterministic for /a/b")
-	}
-	// Readable prefix retained (slashes -> underscores, hyphens kept), with a
-	// hash suffix appended.
-	const sample = "/home/acme/my-project"
-	id := pathFallbackID(sample)
-	if !strings.HasPrefix(id, "_home_acme_my-project-") {
-		t.Errorf("pathFallbackID(%q) = %q; missing readable prefix", sample, id)
+func TestResolveIdentityNameWins(t *testing.T) {
+	got, err := resolveIdentity("explicit-name")
+	if err != nil || got != "explicit-name" {
+		t.Errorf("resolveIdentity(--name) = (%q,%v); want (explicit-name,nil)", got, err)
 	}
 }
 
-func TestResolveIdentityNameWins(t *testing.T) {
-	if got := resolveIdentity("explicit-name"); got != "explicit-name" {
-		t.Errorf("resolveIdentity with --name = %q; want explicit-name", got)
+// A remote-less repo has no portable identity: resolveIdentity must error rather
+// than mint a location-bound path key. setupRepo gives us a git repo with no
+// origin remote.
+func TestResolveIdentityErrsWithoutRemote(t *testing.T) {
+	setupRepo(t)
+	if got, err := resolveIdentity(""); err == nil {
+		t.Errorf("resolveIdentity(\"\") = (%q,nil); want an error (no --name, no remote)", got)
 	}
 }

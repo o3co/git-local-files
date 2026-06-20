@@ -22,7 +22,9 @@ non-secret templates such as `*.example` files to git as usual.
 ## Quick start
 
 ```sh
-# 1. Initialize in a git repository.
+# 1. Initialize in a git repository. Identity comes from the `origin` remote.
+#    A repo with no usable remote has no portable identity — name it explicitly:
+#      git local-files init --name my-project
 git local-files init
 
 # 2. Register local files.
@@ -35,6 +37,10 @@ git local-files save
 git local-files init
 git local-files apply
 ```
+
+`init` must be run inside a git repository. Identity is derived from the `origin` remote;
+if there is no remote (or it is a local-path / `file://` remote), pass `--name <id>` once —
+it is cached in `.glf`, so later commands need no flag.
 
 ## Model
 

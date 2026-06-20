@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -14,23 +15,43 @@ func wireGit(repo string, paths []string) error {
 	if err := writeManagedBlock(filepath.Join(repo, ".gitignore"), ignore); err != nil {
 		return err
 	}
-	gitDir := filepath.Join(repo, ".git")
-	if st, err := os.Stat(gitDir); err == nil && st.IsDir() {
-		_ = os.MkdirAll(filepath.Join(gitDir, "info"), 0o755)
-		if err := writeManagedBlock(filepath.Join(gitDir, "info", "exclude"), ignore); err != nil {
-			return err
-		}
-		// Always rewrite the attributes block (with the current set, possibly
-		// empty) so removing the last managed file clears stale "-text" markers.
-		attrs := make([]string, len(paths))
-		for i, p := range paths {
-			attrs[i] = p + " -text" // extensibility point: tweak attributes here
-		}
-		if err := writeManagedBlock(filepath.Join(gitDir, "info", "attributes"), attrs); err != nil {
-			return err
-		}
+	// Resolve the git-metadata locations via git itself so this works in a linked
+	// worktree or submodule, where .git is a FILE (a gitdir pointer), not a
+	// directory. Defensive: callers gate on repoTop() so this is reached inside a
+	// work tree, but if git metadata can't be resolved the tracked .gitignore
+	// above is all we can wire — skip the local-only files rather than fail.
+	excl, e1 := gitPath(repo, "info/exclude")
+	attr, e2 := gitPath(repo, "info/attributes")
+	if e1 != nil || e2 != nil {
+		return nil
 	}
-	return nil
+	if err := writeManagedBlock(excl, ignore); err != nil {
+		return err
+	}
+	// Always rewrite the attributes block (with the current set, possibly empty)
+	// so removing the last managed file clears stale "-text" markers.
+	attrs := make([]string, len(paths))
+	for i, p := range paths {
+		attrs[i] = p + " -text" // extensibility point: tweak attributes here
+	}
+	return writeManagedBlock(attr, attrs)
+}
+
+// gitPath resolves the absolute location git uses for a metadata file (e.g.
+// "info/exclude") relative to repo, honoring linked worktrees and submodules.
+func gitPath(repo, rel string) (string, error) {
+	out, err := exec.Command("git", "-C", repo, "rev-parse", "--git-path", rel).Output()
+	if err != nil {
+		return "", err
+	}
+	p := strings.TrimSpace(string(out))
+	if p == "" {
+		return "", exec.ErrNotFound
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(repo, p)
+	}
+	return p, nil
 }
 
 const (
