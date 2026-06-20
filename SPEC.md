@@ -60,20 +60,32 @@ A project's identity is the key under which its store lives. It must be **stable
 machines and working-tree locations** (so a re-clone anywhere lines up with the same store)
 and **collision-free** (so two unrelated repos never share — and overwrite — a store).
 
-Resolution order, decided **once at `init`** and cached:
+Resolution order at `init`, decided **once** and cached:
 
 1. **`--name <id>`** — explicit override. Used as-is.
-2. **Normalized `origin` git remote** (the default) → `<host>/<org>/<repo>`.
+2. **Cached identity in `.glf`** — once `init` has decided an identity it is recorded in
+   `.glf`, so re-running `init` reuses it. This makes the decision stable even if `origin`
+   is added or changed afterwards (the "decided once" guarantee).
+3. **Normalized `origin` git remote** (the zero-config default for a fresh clone) →
+   `<host>/<org>/<repo>`.
    - `git@github.com:Acme/api.git`, `https://github.com/Acme/api.git`, and
      `ssh://git@github.com/Acme/api` all normalize to `github.com/Acme/api` (scp-form and
      URL-form unified, trailing `.git` stripped, host lower-cased, path case preserved).
    - Read from `.git/config` — works offline. Stable across every clone of the repo, so
      cross-machine sync needs no `--name`.
-3. **Fallback — no remote configured** → the canonical repo-root path, path-encoded (`/` and
-   `\` → `_`, case and `-` preserved) **plus a short hash of the full canonical path** to
-   guarantee injectivity (e.g. `_Volumes_Workspace_agents_git-local-files-a1b2c3d4`). A
-   local-only repo therefore still works with zero config, though its identity is
-   location-bound until it gains a remote or a `--name`.
+   - A remote that cannot yield a portable identity does **not** count: local-path remotes
+     (`/srv/mirror.git`), `file://` URLs (including `file://localhost/…`), and Windows drive
+     paths are rejected, and resolution falls through as if no remote were set.
+
+There is **no path-based fallback**. A location-bound key derived from the working-tree path
+is not a stable identity — it changes across machines and on rename, and conveys nothing —
+so a repo with neither `--name` nor a normalizable `origin` has **no identity**: `init`
+fails with exit 2 and instructs you to pass `--name`. A purely local-only repo is fully
+supported, but its identity must be chosen explicitly once (`init --name <id>`); thereafter
+`.glf` caches it and no further flag is needed.
+
+`init` must be run **inside a git work tree**; in a non-git directory it fails (exit 2)
+rather than writing a stray `.gitignore`/`.glf`.
 
 The resolved id is cached in `.glf` and recorded in the store's `manifest.json`; later
 commands read it from there, so they are unaffected by which subdirectory you invoke them
@@ -171,15 +183,20 @@ git-local-files clean [project] [--store URL] [--yes]    wipe the store (all pro
 git-local-files list  [--store URL]                      show projects, managed files, and status
 ```
 
-- `init` establishes the project only and resolves identity via `--name` else `origin` else
-  path-fallback (above); it takes **no positional** — so there is no "is this a project or a
-  file?" ambiguity. `add` registers files and takes only file paths.
-- **Project resolution for `save`/`apply`/`clean`/`list`:** explicit positional `[project]`
-  wins; else the cwd's `.glf`; else the identity derived from the cwd's repo. `add`/`rm` and
-  the file-side of `save`/`apply` always operate on the current repo's project.
+- `init` establishes the project only and resolves identity via `--name` else cached `.glf`
+  else `origin` (above) — there is **no path fallback**, so a remote-less repo needs
+  `--name`; it must run inside a git work tree, and takes **no positional** (so there is no
+  "is this a project or a file?" ambiguity). `add` registers files and takes only file paths.
+- **Project resolution for `save`/`apply`:** explicit positional `[project]` wins; else the
+  cwd's `.glf`; else the identity derived from the cwd's repo (a normalizable `origin`). With
+  none of these — a remote-less repo never `init`'d here — the command fails (exit 3) and
+  directs you to `init`. `add`/`rm` and the file-side of `save`/`apply` always operate on the
+  current repo's project, and all of these require a git work tree.
 - **`clean`/`list` target the local store by default**; pass `--store URL` to target an
-  object backend. `clean` with no project means *all projects in that store* and requires
-  `--yes`.
+  object backend. They operate on the store directly and take **no** repo-derived project:
+  `list` shows every project in the store, and `clean` takes the project to wipe as an
+  explicit positional (no project means *all projects in that store*, which requires
+  `--yes`). Neither needs a git work tree.
 
 ### `init` against an existing store (non-destructive)
 
@@ -256,7 +273,9 @@ after the one-time bootstrap (`GLF_KEY` in your shell profile or keychain makes 
 projects seamless).
 
 Bootstrapping on a new machine when B is a shared backend: `init --store s3://…` (identity
-auto-resolves from `origin`) then `apply` — the store already holds your encrypted files.
+auto-resolves from `origin`) then `apply` — the store already holds your encrypted files. A
+remote-less repo has no `origin` to resolve from, so pass the identity explicitly:
+`init --name <id> --store s3://…` then `apply`.
 
 > **Status:** object backends (`ssh://`, `s3://`) are not implemented yet — `--store` with
 > those schemes returns a stub error (exit 4). The flow above works today against the local

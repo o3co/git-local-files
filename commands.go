@@ -21,7 +21,10 @@ func storeLabel(store string) string {
 // identity. The store's manifest.json is authoritative; .glf is a cache that is
 // refreshed from it when present.
 func resolveProject(explicit string) (root, repo string, man *Manifest, err error) {
-	repo = repoRoot()
+	repo, e := repoTop()
+	if e != nil {
+		return "", "", nil, coded(2, e)
+	}
 	var glf *Manifest
 	if m, e := loadManifest(patchrcPath(repo)); e == nil {
 		glf = m
@@ -34,7 +37,14 @@ func resolveProject(explicit string) (root, repo string, man *Manifest, err erro
 		storeURL = glf.Store
 	}
 	if project == "" {
-		project = resolveIdentity("")
+		// No explicit target and no cache. Try to derive from a remote; if there
+		// is no identity at all the repo was never init'd here — direct the user
+		// to init (exit 3) rather than surface the raw "pass --name" error.
+		if id, e := resolveIdentity(""); e == nil {
+			project = id
+		} else {
+			return root, repo, nil, coded(3, fmt.Errorf("no project (run: git-local-files init)"))
+		}
 	}
 	if unsafeRelPath(project) {
 		return "", repo, nil, coded(2, fmt.Errorf("unsafe project id %q", project))
@@ -68,6 +78,20 @@ func canonStore(s string) string {
 	return s
 }
 
+// initIdentity decides the project key for `init`: explicit --name, else the
+// identity already cached in .glf (so re-running init is stable even if origin
+// changed since), else the normalized origin remote. There is no path fallback,
+// so a remote-less repo with no cache must pass --name.
+func initIdentity(name string, glf *Manifest) (string, error) {
+	if name != "" {
+		return name, nil
+	}
+	if glf != nil && glf.Project != "" {
+		return glf.Project, nil
+	}
+	return resolveIdentity("")
+}
+
 func cmdInit(args []string) error {
 	fs := flag.NewFlagSet("init", flag.ExitOnError)
 	name := fs.String("name", "", "explicit project identity")
@@ -75,12 +99,31 @@ func cmdInit(args []string) error {
 	plain := fs.Bool("plain", false, "store contents unencrypted")
 	fs.Parse(args)
 
-	repo := repoRoot()
-	project := resolveIdentity(*name)
+	repo, err := repoTop()
+	if err != nil {
+		return coded(2, err)
+	}
+	// Best-effort .glf cache: identity is "decided once at init", so an existing
+	// cache wins over a (possibly later-changed) origin remote. nil if absent or
+	// unreadable — the store manifest remains authoritative below.
+	var glf *Manifest
+	if m, e := loadManifest(patchrcPath(repo)); e == nil {
+		glf = m
+	}
+	project, err := initIdentity(*name, glf)
+	if err != nil {
+		return coded(2, err)
+	}
 	if unsafeRelPath(project) {
 		return coded(2, fmt.Errorf("unsafe project id %q", project))
 	}
 	storeArg := canonStore(*store)
+	// Adopt the cached store when --store is omitted, so a cached project resolves
+	// to its real store rather than the default. Gate on the cache being for THIS
+	// project: a different explicit --name must not inherit another project's store.
+	if storeArg == "" && glf != nil && glf.Store != "" && project == glf.Project {
+		storeArg = glf.Store
+	}
 	root, err := parseStore(storeArg)
 	if err != nil {
 		return coded(4, err)

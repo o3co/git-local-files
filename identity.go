@@ -1,38 +1,43 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
+	"fmt"
 	"net/url"
-	"os"
 	"os/exec"
 	"strings"
 )
 
-// repoRoot returns the git top-level dir, falling back to the cwd.
-func repoRoot() string {
+// repoTop returns the git work-tree root, erroring when the cwd is not inside a
+// git work tree. It deliberately does NOT fall back to the cwd: the tool wires
+// git metadata and keys its store on repo identity, so operating outside git is
+// a usage error, not a silent best-effort.
+func repoTop() (string, error) {
 	out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
-	if err == nil {
-		if p := strings.TrimSpace(string(out)); p != "" {
-			return p
-		}
+	if err != nil {
+		return "", fmt.Errorf("not a git repository (run inside a git work tree)")
 	}
-	cwd, _ := os.Getwd()
-	return cwd
+	p := strings.TrimSpace(string(out))
+	if p == "" {
+		return "", fmt.Errorf("not a git repository (run inside a git work tree)")
+	}
+	return p, nil
 }
 
-// resolveIdentity derives a project identity (the store key) when none is cached.
-// Order: explicit --name, else the normalized origin remote, else a path fallback.
-func resolveIdentity(name string) string {
+// resolveIdentity derives a portable project identity (the store key) from the
+// explicit --name or the normalized origin remote. It has NO path fallback: a
+// location-bound path key is not a stable identity (it changes across machines
+// and on rename), so a repo with neither --name nor a normalizable remote has no
+// identity and this returns an error directing the user to pass --name.
+func resolveIdentity(name string) (string, error) {
 	if name != "" {
-		return name
+		return name, nil
 	}
 	if raw, ok := gitRemoteOrigin(); ok {
 		if id, ok := normalizeRemote(raw); ok {
-			return id
+			return id, nil
 		}
 	}
-	return pathFallbackID(repoRoot())
+	return "", fmt.Errorf("no project identity: pass --name (no normalizable git remote to derive one from)")
 }
 
 // gitRemoteOrigin returns the raw URL of the `origin` remote, if any.
@@ -66,9 +71,29 @@ func normalizeRemote(raw string) (string, bool) {
 			return "", false
 		}
 		host, path = t[:colon], t[colon+1:]
+		// A '/' or '\' before the first colon means git treats the value as a
+		// LOCAL PATH ("vendor/mirror:backup.git", "./a:b"), not scp syntax —
+		// reject it so a local path never mints a portable identity.
+		if strings.ContainsAny(host, `/\`) {
+			return "", false
+		}
+		// A single-letter host is a Windows drive letter (C:\…, C:/…, C:rel),
+		// never a real remote host — reject it.
+		if len(host) == 1 {
+			return "", false
+		}
+		// Backslashes never appear in a real remote path.
+		if strings.Contains(path, `\`) {
+			return "", false
+		}
 	} else {
 		u, err := url.Parse(s)
 		if err != nil || u.Hostname() == "" {
+			return "", false
+		}
+		// file:// is a local path masquerading as a URL (and file://localhost/…
+		// even has a non-empty host) — it can never yield a portable identity.
+		if strings.EqualFold(u.Scheme, "file") {
 			return "", false
 		}
 		host, path = u.Hostname(), u.Path
@@ -79,12 +104,4 @@ func normalizeRemote(raw string) (string, bool) {
 		return "", false
 	}
 	return host + "/" + path, true
-}
-
-// pathFallbackID encodes a canonical absolute path into a filesystem-safe,
-// injective store key: a readable prefix plus a short hash of the full path.
-func pathFallbackID(absPath string) string {
-	enc := strings.NewReplacer("/", "_", "\\", "_").Replace(absPath)
-	sum := sha256.Sum256([]byte(absPath))
-	return enc + "-" + hex.EncodeToString(sum[:])[:8]
 }

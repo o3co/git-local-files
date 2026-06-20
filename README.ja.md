@@ -22,7 +22,9 @@
 ## クイックスタート
 
 ```sh
-# 1. git リポジトリ内で初期化する。
+# 1. git リポジトリ内で初期化する。識別子は `origin` リモートから決まる。
+#    使えるリモートが無いリポジトリには可搬な識別子が無いので、明示的に名前を付ける:
+#      git local-files init --name my-project
 git local-files init
 
 # 2. 管理したいローカルファイルを登録する。
@@ -35,6 +37,10 @@ git local-files save
 git local-files init
 git local-files apply
 ```
+
+`init` は git リポジトリ内で実行する必要があります。識別子は `origin` リモートから導出され、
+リモートが無い（またはローカルパス / `file://` リモートの）場合は一度だけ `--name <id>` を渡します。
+`.glf` にキャッシュされるため、以降のコマンドではフラグ不要です。
 
 ## モデル
 
