@@ -1,4 +1,4 @@
-module git-local-files
+module github.com/o3co/git-local-files
 
 go 1.25.0
 
