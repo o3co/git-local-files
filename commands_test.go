@@ -147,6 +147,41 @@ func TestInitPlainConflictFails(t *testing.T) {
 	}
 }
 
+func TestInitBareAdoptsPlainProject(t *testing.T) {
+	repo, home := setupRepo(t)
+	if err := cmdInit([]string{"--name", "proj", "--plain"}); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a new worktree / fresh clone: .glf is gone, store survives.
+	if err := os.Remove(filepath.Join(repo, ".glf")); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdInit([]string{"--name", "proj"}); err != nil {
+		t.Fatalf("bare init should adopt the existing plain project, got %v (exit %d)", err, exitCode(err))
+	}
+	m, err := loadManifest(manifestPath(home, "proj"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Encrypt != "plain" {
+		t.Errorf("adopt changed encrypt: %q; want \"plain\"", m.Encrypt)
+	}
+}
+
+func TestInitExplicitPlainFalseConflictsWithPlainProject(t *testing.T) {
+	repo, _ := setupRepo(t)
+	if err := cmdInit([]string{"--name", "proj", "--plain"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(repo, ".glf")); err != nil {
+		t.Fatal(err)
+	}
+	err := cmdInit([]string{"--name", "proj", "--plain=false"})
+	if exitCode(err) != 2 {
+		t.Errorf("expected exit 2 on explicit encrypt conflict, got %v (exit %d)", err, exitCode(err))
+	}
+}
+
 func TestRmKeepsWorkingFileUnlessPurge(t *testing.T) {
 	repo, home := setupRepo(t)
 	if err := cmdInit([]string{"--name", "proj"}); err != nil {

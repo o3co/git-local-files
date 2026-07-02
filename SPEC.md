@@ -207,6 +207,9 @@ git-local-files list  [--store URL]                      show projects, managed 
   `.glf`, wire git. Then `apply` (B→A) materializes the files.
 - A flag conflicts with the existing manifest (e.g. `--plain` vs an encrypted manifest, or a
   different `--store`) → **fail (exit 2)** rather than mutate the durable manifest.
+- Only flags the user actually passed can conflict. An omitted flag adopts the existing
+  manifest's setting — a bare `init` against a plain project stays plain; flag defaults
+  are not user intent.
 
 Exit codes: `0` ok · `2` usage/conflict · `3` store/project missing · `4` store-backend or crypto error · `1` other.
 

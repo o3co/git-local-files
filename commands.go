@@ -98,6 +98,15 @@ func cmdInit(args []string) error {
 	store := fs.String("store", "", "store backend URL (default: local)")
 	plain := fs.Bool("plain", false, "store contents unencrypted")
 	fs.Parse(args)
+	// Encryption is "decided once" at first init, like identity and store. Only
+	// an explicit --plain may conflict with an existing project; a bare init
+	// adopts whatever was decided. flag defaults are not user intent.
+	plainSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "plain" {
+			plainSet = true
+		}
+	})
 
 	repo, err := repoTop()
 	if err != nil {
@@ -141,8 +150,8 @@ func cmdInit(args []string) error {
 		return coded(4, fmt.Errorf("read existing manifest for %q: %w", project, e))
 	}
 	if e == nil {
-		if *plain != (existing.Encrypt == "plain") {
-			return coded(2, fmt.Errorf("project %q already exists with encrypt=%q; --plain conflicts", project, existing.Encrypt))
+		if plainSet && *plain != (existing.Encrypt == "plain") {
+			return coded(2, fmt.Errorf("project %q already exists with encrypt=%q; --plain=%v conflicts", project, existing.Encrypt, *plain))
 		}
 		if storeArg != "" && existing.Store != "" && existing.Store != storeArg {
 			return coded(2, fmt.Errorf("project %q already exists with store %q", project, existing.Store))
